@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>大學校院出國交換生統計動態圖表</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <style>
+        body {
+            font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f6f9;
+            color: #333;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        h1 {
+            text-align: center;
+            color: #1a365d;
+            margin-bottom: 25px;
+        }
+        .filter-card {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            flex-wrap: wrap;
+            margin-bottom: 30px;
+        }
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            min-width: 200px;
+        }
+        label {
+            font-weight: bold;
+            color: #4a5568;
+            font-size: 14px;
+        }
+        select {
+            padding: 10px;
+            font-size: 15px;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            background-color: #fff;
+            outline: none;
+            cursor: pointer;
+            transition: border 0.2s;
+        }
+        select:focus {
+            border-color: #3b82f6;
+        }
+        .loading-status {
+            text-align: center;
+            font-size: 18px;
+            color: #3b82f6;
+            font-weight: bold;
+            margin: 20px 0;
+        }
+        .dashboard {
+            display: flex;
+            gap: 25px;
+            flex-wrap: wrap;
+        }
+        .chart-box {
+            flex: 1;
+            min-width: 450px;
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            box-sizing: border-box;
+        }
+        .chart-container {
+            position: relative;
+            height: 400px;
+            width: 100%;
+        }
+        h2 {
+            text-align: center;
+            font-size: 18px;
+            color: #2d3748;
+            margin-top: 0;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #edf2f7;
+            padding-bottom: 10px;
+        }
+        @media (max-width: 768px) {
+            .chart-box {
+                min-width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🌍 大學校院出國交換國家與性別比例動態圖表</h1>
+    
+    <div id="loading" class="loading-status">⏳ 正在載入與解析 CSV 資料，請稍候...</div>
+
+    <div class="filter-card" id="filterCard" style="display: none;">
+        <div class="filter-group">
+            <label for="yearSelect">📅 學年度</label>
+            <select id="yearSelect"></select>
+        </div>
+        <div class="filter-group">
+            <label for="univSelect">🏫 學校名稱</label>
+            <select id="univSelect"></select>
+        </div>
+        <div class="filter-group">
+            <label for="deptSelect">🎓 系所名稱</label>
+            <select id="deptSelect"></select>
+        </div>
+    </div>
+
+    <div class="dashboard" id="dashboard" style="display: none;">
+        <div class="chart-box">
+            <h2>✈️ 出國進修交流國家排名</h2>
+            <div class="chart-container">
+                <canvas id="barChart"></canvas>
+            </div>
+        </div>
+        <div class="chart-box">
+            <h2>⚖️ 交換生男女比例</h2>
+            <div class="chart-container">
+                <canvas id="pieChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const yearSelect = document.getElementById('yearSelect');
+    const univSelect = document.getElementById('univSelect');
+    const deptSelect = document.getElementById('deptSelect');
+    const loadingDiv = document.getElementById('loading');
+    const filterCard = document.getElementById('filterCard');
+    const dashboard = document.getElementById('dashboard');
+
+    let allData = [];
+    let barChartInstance = null;
+    let pieChartInstance = null;
+
+    // 用 PapaParse 讀取同目錄下的 data.csv 檔案
+    Papa.parse("data.csv", {
+        download: true,
+        header: true,
+        skipEmptyLines: true,
+        complete: function(results) {
+            allData = results.data;
+            
+            // 隱藏載入提示，顯示主畫面
+            loadingDiv.style.display = 'none';
+            filterCard.style.display = 'flex';
+            dashboard.style.display = 'flex';
+            
+            // 初始化第一個下拉選單（學年度）
+            initYearSelect();
+        },
+        error: function(err) {
+            loadingDiv.textContent = "❌ 讀取 CSV 檔案失敗，請確保 data.csv 與 index.html 放在同一個資料夾中！";
+            console.error(err);
+        }
+    });
+
+    // 1. 初始化學年度選單
+    function initYearSelect() {
+        // 去除重複並排序學年度（最新的年份排在最上面）
+        const years = [...new Set(allData.map(item => item['學年度']))]
+                        .filter(Boolean)
+                        .sort((a, b) => b - a);
+        
+        populateSelect(yearSelect, years);
+        updateUnivSelect(); // 連動更新學校
+    }
+
+    // 2. 當學年度改變，連動更新學校選單
+    function updateUnivSelect() {
+        const selectedYear = yearSelect.value;
+        const univs = [...new Set(allData
+                        .filter(item => item['學年度'] === selectedYear)
+                        .map(item => item['學校名稱']))]
+                        .filter(Boolean)
+                        .sort();
+        
+        populateSelect(univSelect, univs);
+        updateDeptSelect(); // 連動更新系所
+    }
+
+    // 3. 當學校改變，連動更新系所選單
+    function updateDeptSelect() {
+        const selectedYear = yearSelect.value;
+        const selectedUniv = univSelect.value;
+        const depts = [...new Set(allData
+                        .filter(item => item['學年度'] === selectedYear && item['學校名稱'] === selectedUniv)
+                        .map(item => item['系所名稱']))]
+                        .filter(Boolean)
+                        .sort();
+        
+        populateSelect(deptSelect, depts);
+        updateCharts(); // 全部選完，更新圖表
+    }
+
+    // 通用的下拉選單生成函數
+    function populateSelect(selectElement, optionsArray) {
+        selectElement.innerHTML = '';
+        optionsArray.forEach(opt => {
+            const option = document.createElement('option');
+            option.value = opt;
+            option.textContent = opt;
+            selectElement.appendChild(option);
+        });
+    }
+
+    // 4. 主要邏輯：過濾資料、動態累加計算並渲染圖表
+    function updateCharts() {
+        const selectedYear = yearSelect.value;
+        const selectedUniv = univSelect.value;
+        const selectedDept = deptSelect.value;
+
+        // 篩選出同時符合 學年度 + 學校 + 系所 的所有資料列（因為一間系所可能分好幾行，如碩士班、學士班、或長短期）
+        const filteredRows = allData.filter(item => 
+            item['學年度'] === selectedYear &&
+            item['學校名稱'] === selectedUniv &&
+            item['系所名稱'] === selectedDept
+        );
+
+        const countryMap = {};
+        let totalMale = 0;
+        let totalFemale = 0;
+
+        // 開始對篩選出的資料進行國家與性別的加總
+        filteredRows.forEach(item => {
+            const country = item['進修交流國家(地區)別'] ? item['進修交流國家(地區)別'].trim() : '未知';
+            
+            // 分別讀取「至少一學期」與「未滿一學期」的人數
+            const c1 = parseInt(item['本國學生出國進修交流至少1學期(修讀學分)以上人數小計']) || 0;
+            const c2 = parseInt(item['本國學生出國進修交流未滿1學期(修讀學分)人數小計']) || 0;
+            
+            const m1 = parseInt(item['本國學生出國進修交流至少1學期(修讀學分)以上人數男']) || 0;
+            const m2 = parseInt(item['本國學生出國進修交流未滿1學期(修讀學分)人數男']) || 0;
+            
+            const f1 = parseInt(item['本國學生出國進修交流至少1學期(修讀學分)以上人數女']) || 0;
+            const f2 = parseInt(item['本國學生出國進修交流未滿1學期(修讀學分)人數女']) || 0;
+
+            const rowTotal = c1 + c2;
+            const rowMale = m1 + m2;
+            const rowFemale = f1 + f2;
+
+            // 累加該國家的出國總人數
+            if (!countryMap[country]) {
+                countryMap[country] = 0;
+            }
+            countryMap[country] += rowTotal;
+
+            // 累加男女總人數
+            totalMale += rowMale;
+            totalFemale += rowFemale;
+        });
+
+        // 將國家依人數由大到小排序，做成排名
+        const sortedCountries = Object.keys(countryMap).map(c => ({
+            name: c,
+            count: countryMap[c]
+        })).sort((a, b) => b.count - a.count);
+
+        const labelCountries = sortedCountries.map(x => x.name);
+        const dataCounts = sortedCountries.map(x => x.count);
+
+        // --- 📊 繪製/更新左側長條圖 (國家排名) ---
+        if (barChartInstance) barChartInstance.destroy(); // 必須銷毀舊圖表實例，避免滑鼠移過去時圖表閃爍錯誤
+        const ctxBar = document.getElementById('barChart').getContext('2d');
+        barChartInstance = new Chart(ctxBar, {
+            type: 'bar',
+            data: {
+                labels: labelCountries,
+                datasets: [{
+                    label: '出國交換人數',
+                    data: dataCounts,
+                    backgroundColor: '#3b82f6', // 質感藍
+                    borderRadius: 4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { stepSize: 1 } // 人數為整數
+                    }
+                },
+                plugins: {
+                    legend: { display: false } // 隱藏上方的標籤
+                }
+            }
+        });
+
+        // --- 🍕 繪製/更新右側圓餅圖 (男女比) ---
+        if (pieChartInstance) pieChartInstance.destroy();
+        const ctxPie = document.getElementById('pieChart').getContext('2d');
+        
+        // 防呆機制：如果該系所剛好沒人出國（男女皆為0），顯示暫無數據
+        const hasData = (totalMale + totalFemale) > 0;
+        
+        pieChartInstance = new Chart(ctxPie, {
+            type: 'pie',
+            data: {
+                labels: hasData ? ['男生', '女生'] : ['暫無性別數據'],
+                datasets: [{
+                    data: hasData ? [totalMale, totalFemale] : [1],
+                    backgroundColor: hasData ? ['#10b981', '#ef4444'] : ['#e2e8f0'] // 綠色與紅色，無數據時灰色
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'bottom' }
+                }
+            }
+        });
+    }
+
+    // 監聽下拉選單的變動事件，達成階層式連動
+    yearSelect.addEventListener('change', updateUnivSelect);
+    univSelect.addEventListener('change', updateDeptSelect);
+    deptSelect.addEventListener('change', updateCharts);
+</script>
+
+</body>
+</html>
